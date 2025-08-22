@@ -1,0 +1,407 @@
+---
+title: 'Predicting Property Sales Prices STAT 527 Project'
+author: "Li Chung Yang (Andy), Tristan Marta"
+date: "12/06/2024"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+# How well does the size of a condominium in New York City explain sale price?
+
+This statistics project aims to investigate and predict property sales price. We will be investigating how well a property size can help predict the sales price in New York City, specifically in the 5 regions: Brooklyn, Manhattan, Staten Island, Queens, and Bronx. The dataset that we will be using is provided by the New York City government website that published the property rolling sales data for the year of 2023 to 2024, they also uploaded past data for the property rolling sales. 
+
+We plan on plotting the sale price vs the gross square feet to see if the data has any patterns before further continuing our data analysis. Plotting the data will also allow us to see if there were any outliers, and also allows us to investigate some of the outliers to determine if the data was recorded correctly. Furthermore, the data can be achieved through this website [publicly available](https://www1.nyc.gov/site/finance/taxes/property-rolling-sales-data.page).
+
+
+# Understanding the Data
+
+The data can be obtained from five different Microsoft Excel files, one for each specific area in New York City. The files are identical with each other and have the same data structure, this should allow us to combine all the data into a single file. Below shows the steps of how we combined the dataset, formated the data, and exported the dataset. The dataset will be exported into a csv file which allows us to utilize again later. Furthermore, we deleted sales prices that are seen to be lower than $10,000 because we assumed that these sales prices are deals that have been made between friends/families.
+
+```{r eval=FALSE, echo=FALSE, message=FALSE, warning=FALSE}
+# Set `eval=FALSE` so that this code chunk is not run multiple times
+# Load necessary libraries (tidyverse and tidymodels)
+library(readxl)  # For reading Excel files
+library(dplyr)   # Part of tidyverse for data manipulation
+library(ggplot2) # Part of tidyverse for data visualization
+library(tidymodels) # Tidymodels ecosystem for modeling
+library(stringr) # String manipulation
+library(readr)   # Read and write CSVs
+library(broom)   # Tidy up model outputs
+
+# Load Excel files
+brooklyn <- read_excel("rollingsales_brooklyn.xlsx", skip = 4)
+bronx <- read_excel("rollingsales_bronx.xlsx", skip = 4)
+manhattan <- read_excel("rollingsales_manhattan.xlsx", skip = 4)
+staten_island <- read_excel("rollingsales_statenisland.xlsx", skip = 4)
+queens <- read_excel("rollingsales_queens.xlsx", skip = 4)
+
+# Combine datasets
+NYC_property_sales <- bind_rows(manhattan, bronx, brooklyn, queens, staten_island)
+
+# Replace BOROUGH number with names
+NYC_property_sales <- NYC_property_sales %>% 
+  mutate(BOROUGH = case_when(
+    BOROUGH == 1 ~ "Manhattan",
+    BOROUGH == 2 ~ "Bronx",
+    BOROUGH == 3 ~ "Brooklyn",
+    BOROUGH == 4 ~ "Queens",
+    BOROUGH == 5 ~ "Staten Island"
+  ))
+
+# Standardize column names
+colnames(NYC_property_sales) <- colnames(NYC_property_sales) %>%
+  str_replace_all("\\s", "_") %>%
+  tolower()
+
+# Remove 'ease-ment' column if it exists
+if ("ease-ment" %in% colnames(NYC_property_sales)) {
+  NYC_property_sales <- NYC_property_sales %>% select(-`ease-ment`)
+}
+
+# Clean and filter data
+NYC_property_sales <- NYC_property_sales %>%
+  mutate(across(c(neighborhood, building_class_category, address), str_to_title)) %>%
+  distinct() %>%          # Remove duplicates
+  filter(sale_price > 10000, gross_square_feet > 0) %>%  # Apply filters
+  drop_na(c(gross_square_feet, sale_price)) %>%  # Drop NA values
+  arrange(borough, neighborhood)  # Sort data
+
+# Save to CSV
+write_csv(NYC_property_sales, "NYC_property_sales.csv")
+```
+
+
+```{r message=FALSE, echo=FALSE, warning=FALSE}
+library(readr)
+# Read in the CSV file we generated above
+NYC_property_sales <- read_csv('NYC_property_sales.csv')
+```
+
+Taking a glimpse of the data reveals over 20,000 amount sale records shown in the dataset. Furthermore, in this project we will not be specifying what type of property but rather all types of property in general. Here we do not need to filter out the building class at time of sale variable to a specific type.
+
+```{r message=FALSE, echo=FALSE, warning=FALSE}
+library(dplyr) # Data wrangling and manipulation
+glimpse(NYC_property_sales)
+```
+
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+# NYC_condos <- NYC_property_sales %>%
+# #Filter to include only property type: CONDO; RESIDENTIAL UNIT IN ELEVATOR BLDG.
+# #https://www1.nyc.gov/assets/finance/jump/hlpbldgcode.html
+#  filter(building_class_at_time_of_sale == "H6")
+
+# Ensure gross_square_feet and sale_price are numeric
+NYC_property_sales <- NYC_property_sales %>%
+  mutate(gross_square_feet = as.numeric(gross_square_feet),
+         sale_price = as.numeric(sale_price))
+
+# Filter out invalid or missing values for the comparison
+NYC_condos <- NYC_property_sales %>%
+  filter(!is.na(gross_square_feet) & !is.na(sale_price) &
+         gross_square_feet > 0 & sale_price > 10000)
+```
+
+# Explore Bivariate Relationships with Scatterplots
+
+Now that the data has been loaded and processed, we can check the scatterplots to help identify if there are any relationships between the property sale price and the size itself. Below shows the scatterplot of the property sale price plotted against the size for all five New York City regions. Here we see most of the data scattered towards less than the 250,000 range and it does show a trend that larger properties are associated with a higher sales price. The data shown shows somewhat of a linear pattern. There is a relatively good amount of spread which shows that there is a relationship between the two variables. 
+
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+# Check the first few rows
+head(NYC_condos)
+
+# Check data structure
+str(NYC_condos)
+
+library(ggplot2)
+
+ggplot(data = NYC_condos, 
+       aes(x = gross_square_feet, y = sale_price)) +
+  geom_point(alpha = 0.3, color = "blue") +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  scale_y_continuous(labels = scales::comma) +
+  scale_x_continuous(labels = scales::comma) +
+  theme_minimal() +
+  labs(title = "Comparison of Sale Price and Property Size",
+       x = "Size (Gross Square Feet)",
+       y = "Sale Price (USD)")
+
+```
+
+It seems that there are a lot of clusters in the smaller range. By doing some manipulation of the graph, we are able to get a much more zoomed in version between the range of 0 to 5000. And as seen in the graph below, the overall trend shows a linear relationship, but this also includes some scattering as the property size increases. 
+
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+library(ggplot2)
+library(scales)
+
+# Create the plot
+plot <- ggplot(NYC_condos, aes(x = gross_square_feet, y = sale_price, color = borough)) +
+  geom_point(alpha = 0.3) +  # Scatter plot with transparency
+  geom_smooth(method = "lm", se = FALSE, linetype = "dashed") +  # Linear trendline without confidence intervals
+  scale_y_continuous(labels = comma, limits = c(0, 20000000)) +  # Format y-axis with commas and set limits
+  scale_x_continuous(limits = c(0, 5000), breaks = seq(0, 5000, 1000)) +  # Set x-axis limits and breaks
+  theme_minimal() +  # Minimal theme for a clean look
+  labs(
+    title = "Condominium Sale Price in NYC Generally Increases with Size",
+    x = "Size (Gross Square Feet)",
+    y = "Sale Price (USD)"
+  ) +
+  theme(legend.position = "bottom")  # Position legend at the bottom
+
+# Print the plot
+print(plot)
+```
+
+In order to get a better grasp regarding the spread of data for each region, we can plot each individual region as shown below. 
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+ggplot(data = NYC_condos,
+       aes(x = gross_square_feet, y = sale_price)) +
+  geom_point(alpha = 0.3) +
+  facet_wrap(~ borough, scales = "free", ncol = 2) +
+  scale_y_continuous(labels = scales::comma) +
+  geom_smooth(method = "lm", se = FALSE) +
+  theme_minimal() +
+  labs(title = "Condominium Sale Price in NYC Generally Increases with Size",
+       x = "Size (Gross Square Feet)",
+       y = "Sale Price (USD)")
+```
+
+With further analysis of the plots, it is noticeable that a larger property size has a good association with higher sale price within each region. The data does also show a linear pattern in each plot, but the spread is somewhat more difficult to see for Manhattan. This probably could be due to the outlier with a sale price of roughly 0 but nearing the end of the plot. Furthermore, another could be seen in the Bronx graph where there is a property size of 1200000 square feet and the other in the rough estimate of 700000 square feet. Regardless of that we still do see that there is a lot in common between the relationship of property size and price for each region. 
+
+# Linear Regression Model for Boroughs in New York City Combined
+
+To analyze the relationship between property size and sale price across all boroughs in New York City, we fit a simple linear regression model with gross_square_feet as the predictor variable and sale_price as the response variable. The results of the model fitting are summarized below:
+
+The intercept (B0) is approximately 1,663,000, suggesting that even for properties with zero square footage, the model predicts a baseline sale price of $1,663,000. It provides a starting point for the linear relationship. 
+
+The coefficient for gross_square_feet (B1) is approximately 48.49, indicating that, on average, for every additional square foot of property size, the sale price increases by $48.49. This reflects a positive linear relationship between property size and sale price.
+
+```{r message=FALSE, echo=FALSE, warning=FALSE}
+# Using tidymodels to fit the linear regression model in this part
+library(tidymodels)  # Load tidymodels for modeling
+
+# Define the linear regression model
+lm_model <- linear_reg() %>%
+  set_engine("lm")  # Use "lm" as the engine
+
+# Fit the model using tidymodels
+NYC_condos_tidy_fit <- lm_model %>%
+  fit(sale_price ~ gross_square_feet, data = NYC_condos)
+
+# Print the fitted model summary
+NYC_condos_tidy_fit
+
+# Create predictions manually and add them to the dataset
+NYC_condos_augmented <- NYC_condos %>%
+  mutate(.fitted = predict(NYC_condos_tidy_fit, new_data = NYC_condos)$.pred)
+
+# Check the updated dataframe
+head(NYC_condos_augmented)
+
+# Visualize predictions vs actual values
+ggplot(NYC_condos_augmented, aes(x = gross_square_feet, y = sale_price)) +
+  geom_point(alpha = 0.3, color = "blue") +
+  geom_line(aes(y = .fitted), color = "red") +
+  theme_minimal() +
+  labs(title = "Tidymodels: Predicted vs Actual Sale Price",
+       x = "Gross Square Feet",
+       y = "Sale Price")
+```
+
+The scatterplot of sale price versus gross square feet shows a wide spread in data, particularly for larger property sizes. However, the positive trend line (in red) confirms the expected linear relationship.
+
+Despite this trend, the plot reveals significant variability in sale prices for properties of similar sizes. This suggests that while size is a key predictor, other factors (e.g., location, property condition, and amenities) also contribute to sale price.
+
+The relatively linear pattern in the data supports the use of linear regression, but the spread of points around the regression line highlights potential limitations of the model in fully explaining sale price variability. Outliers and high variability in larger properties, as seen in Manhattan and the Bronx, may affect model accuracy.
+
+## Train the linear regression without the Outliers and high variability in larger properties
+
+To improve the accuracy and interpretability of the linear regression model, we excluded properties with extreme values in gross_square_feet (greater than 5000) and sale_price (greater than $10,000,000). These thresholds were chosen based on an analysis of the scatterplot, where high variability and potential outliers were observed in larger properties, particularly in Manhattan and the Bronx.
+
+
+```{r message=FALSE, echo=FALSE, warning=FALSE}
+# Removing properties with gross_square_feet > 5000 and sale_price > 10,000,000 as potential outliers
+NYC_condos_filtered <- NYC_condos %>%
+  filter(gross_square_feet <= 5000, sale_price <= 10000000)
+
+# Retrain the linear regression model with the filtered dataset
+lm_model_filtered <- linear_reg() %>%
+  set_engine("lm")
+
+# Fit the model to the filtered data
+NYC_condos_tidy_fit_filtered <- lm_model_filtered %>%
+  fit(sale_price ~ gross_square_feet, data = NYC_condos_filtered)
+
+# Create predictions manually and add them to the filtered dataset
+NYC_condos_filtered_augmented <- NYC_condos_filtered %>%
+  mutate(.fitted = predict(NYC_condos_tidy_fit_filtered, new_data = NYC_condos_filtered)$.pred)
+
+# Visualize predictions vs actual values for the filtered data
+ggplot(NYC_condos_filtered_augmented, aes(x = gross_square_feet, y = sale_price)) +
+  geom_point(alpha = 0.3, color = "blue") +
+  geom_line(aes(y = .fitted), color = "red") +
+  theme_minimal() +
+  labs(title = "Tidymodels: Predicted vs Actual Sale Price (Filtered Data)",
+       x = "Gross Square Feet",
+       y = "Sale Price")
+```
+
+After removing outliers, the linear regression model maintains a positive relationship between property size and sale price. The intercept (B0) and the slope (B1) have slightly adjusted values, reflecting the impact of filtering extreme data points on the overall trend.
+
+The scatterplot of sale price versus gross square feet in the filtered dataset shows a more concentrated and tighter distribution of points. 
+
+The trend line (red) aligns more closely with the majority of the data points, suggesting that the filtered model better represents the typical relationship between property size and sale price. 
+
+Variability in sale price for properties of similar sizes has reduced, indicating that removing extreme values improves the model's robustness and reduces noise.
+
+The prediction line in the filtered dataset follows the overall trend with less influence from extreme outliers. The model's predictions are more stable and consistent across the range of gross square feet.
+
+By excluding outliers, the model provides a clearer understanding of how property size influences sale price for the majority of properties in New York City. 
+
+The filtered model is better suited for practical applications, such as pricing predictions for typical properties in the market.
+
+
+# Predicting Future Housing Prices in New York City
+
+From graph one:
+
+The blue line represents the average sale price over time (in months since the start of the dataset). The red points highlight the actual average sale prices.
+
+A general upward trend is noticeable from the initial months toward the later months, indicating an increase in housing prices over time. This reflects the current real estate market dynamics in New York City, where housing prices tend to rise. 
+
+Some fluctuations in the mid-time range suggest potential seasonal effects or external market factors influencing the housing prices. For example, there is a dip around month 20 followed by a sharp increase toward month 22.
+
+From graph two:
+
+The blue dashed line represents actual average sale prices for the test set, while the red line shows the predicted values from the linear regression model.
+
+There is a noticeable divergence between the predicted and actual values, especially in the later months of the test set. The model predicts a smoother, flatter trend, while the actual prices demonstrate sharp fluctuations.
+
+
+For graph three: 
+
+The green line represents the predicted average sale price for future months based on the current linear regression model. Here the green line seems to be decreasing as the months pass by.  However, I think this model assumes that the house is “new” but the properties may or may not be considered as new. If we considered the data from the previous years and combined it with the current data, we believe that the relationship would still be linearly decreasing.
+
+```{r message=FALSE, echo=FALSE, warning=FALSE, fig.width=10, fig.height=2, fig.fullwidth=TRUE}
+# Load required libraries
+library(tidymodels)
+library(lubridate)
+library(dplyr)
+library(ggplot2)
+
+# Add a time-based feature to the dataset
+NYC_condos_filtered <- NYC_condos_filtered %>%
+  mutate(sale_year = year(sale_date), 
+         sale_month = month(sale_date))
+
+# Aggregate average sale price by year and month
+NYC_time_series <- NYC_condos_filtered %>%
+  group_by(sale_year, sale_month) %>%
+  summarize(
+    avg_price = mean(sale_price, na.rm = TRUE),
+    avg_size = mean(gross_square_feet, na.rm = TRUE),
+    total_sales = n()
+  ) %>%
+  ungroup() %>%
+  mutate(
+    time_index = (sale_year - min(sale_year)) * 12 + sale_month
+  )
+
+# Visualize the time trend
+ggplot(NYC_time_series, aes(x = time_index, y = avg_price)) +
+  geom_line(color = "blue") +
+  geom_point(color = "darkred") +
+  labs(title = "Average Sale Price Over Time",
+       x = "Time Index (Months since start)",
+       y = "Average Sale Price (USD)") +
+  theme_minimal()
+
+# Train-test split: Use the last 6 months as a test set
+train_data <- NYC_time_series %>% filter(time_index <= max(time_index) - 6)
+test_data <- NYC_time_series %>% filter(time_index > max(time_index) - 6)
+
+# Linear regression model including time as a predictor
+lm_model_time <- linear_reg() %>%
+  set_engine("lm")
+
+# Fit the model with time and average size as predictors
+lm_fit_time <- lm_model_time %>%
+  fit(avg_price ~ time_index + avg_size, data = train_data)
+
+# Predict future prices
+test_data <- test_data %>%
+  mutate(predicted_price = predict(lm_fit_time, new_data = test_data)$.pred)
+
+# Evaluate the model's performance on the test set
+test_metrics <- metrics(test_data, truth = avg_price, estimate = predicted_price)
+
+
+# Visualize predictions vs actual values
+ggplot(test_data, aes(x = time_index)) +
+  geom_line(aes(y = avg_price), color = "blue", size = 1, linetype = "dashed") +
+  geom_line(aes(y = predicted_price), color = "red", size = 1) +
+  labs(title = "Predicted vs Actual Prices in Test Set",
+       x = "Time Index",
+       y = "Sale Price (USD)") +
+  theme_minimal()
+
+# Predict future values (e.g., next 12 months)
+future_time_index <- max(NYC_time_series$time_index) + 1:max(NYC_time_series$time_index + 12)
+future_data <- tibble(
+  time_index = future_time_index,
+  avg_size = mean(train_data$avg_size, na.rm = TRUE) # Assume avg size remains constant
+)
+
+future_data <- future_data %>%
+  mutate(predicted_price = predict(lm_fit_time, new_data = future_data)$.pred)
+
+# Visualize future predictions
+ggplot(future_data, aes(x = time_index, y = predicted_price)) +
+  geom_line(color = "green", size = 1) +
+  labs(title = "Future Predicted Housing Prices",
+       x = "Time Index (Months since start)",
+       y = "Predicted Average Sale Price (USD)") +
+  theme_minimal()
+```
+
+# Conclusion
+This project explored the relationship between property size and sale price in New York City using data from 2023–2024. We showed a clear positive relationship exists between property size and sale price. The scatterplots of sale price versus gross square feet confirmed this linear trend.
+
+We also train a simple linear regression model which highlighted for every additional square foot of property size, the sale price increases by approximately $48.49. However, this model's accuracy was impacted by outliers, particularly for larger properties.
+
+Excluding the outliers shows a much clearer model. This model captures the general relationship between the property size and the price, while also reducing its variability and also still improving its prediction stability
+
+Shown from the analysis of future sale prices, we can see that there is a positive increase in average prices. This is consistent with that as shown to New York City’s real estate dynamics. But, there could also be other factors that are affecting it such as from specific seasons, and market, we believe that obtaining more historical data can increase the strength of the model.
+
+Even though property size is a good predictor of sale prices, there are also other factors such as the location, property condition, and market trends. The linear regression model provides functionality for predicting sale prices for general properties, which can be helpful for professionals. There are some challenges that we faced, For example: The prediction model from the last section assumes that the house is “new”, but the properties may or may not be considered as new in the real world. Hence, we realized the need for more data to help in our prediction. For future work, we can include integrating additional predictors and exploring non-linear models to capture the complexities of the real estate market. Overall, we learned how to apply some statistical knowledge such as ggplot, tidymodels, and tidyverse within real life situations.
+
+
+# Peer Evaluation
+My Role in the Project
+
+For this project, I primarily focused on most the coding tasks. This included data preprocessing, analysis, and the implementation of the linear regression model using statistical tools like ggplot, tidymodels, and tidyverse. My coding work ensured that we had clean, interpretable data and reliable models to address our research question.
+
+What I Wanted to Do
+
+At the beginning of the project, I aimed to handle the coding tasks comprehensively, including advanced model building and automation of certain aspects like outlier detection. Additionally, I wanted to collaborate more deeply with my teammates on every stage of the analysis to ensure the code aligned with their understanding and the report's narrative.
+
+What I Managed to Do
+
+I successfully completed the coding tasks, producing results that matched our expectations and supported the analysis in the report. I also contributed actively to discussions on framing the problem and interpreting the results, which were essential for writing the report.
+
+Where I Fell Short
+
+While I managed the coding aspect well, I could have improved in proactively initiating discussions about intermediate results during coding. This could have ensured that everyone was on the same page sooner, avoiding last-minute adjustments. Additionally, I had initially planned to explore more complex modeling techniques but focused on simpler, interpretable models due to time constraints.
+
+What I Learned
+
+I learned how crucial it is to share progress regularly, even when the results are preliminary, to ensure alignment within the team. I also gained hands-on experience in applying statistical tools to real-world problems, which was highly rewarding.
+
+Comments on Teammates
+
+My teammate was instrumental in ensuring the report was thorough and well-articulated. He was highly engaged in interpreting the data and collaborating on writing, which allowed us to present our findings effectively. His feedback on the visualizations and statistical results I provided helped refine the analysis further. Overall, his teamwork and support was invaluable to the success of this project.
+
